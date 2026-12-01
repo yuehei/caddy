@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+image=${1:?Usage: verify-image.sh IMAGE}
+repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+check_dir=$(mktemp -d)
+container_id=
+cleanup() {
+  if [ -n "$container_id" ]; then
+    docker rm -f "$container_id" >/dev/null
+  fi
+  for check_file in "$check_dir/Caddyfile" "$check_dir/Caddyfile.redis" "$check_dir/modules.txt"; do
+    if [ -f "$check_file" ]; then
+      rm -- "$check_file"
+    fi
+  done
+  rmdir "$check_dir"
+}
+trap cleanup EXIT
+
+expected=$(sed -n 's/^ARG CADDY_VERSION=//p' "$repo_dir/Dockerfile")
+version=$(docker run --rm --network none "$image" caddy version)
+test "${version%% *}" = "v${expected}"
+docker run --rm --network none "$image" caddy list-modules > "$check_dir/modules.txt"
+for module in dns.providers.tencentcloud dns.providers.cloudflare layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs http.handlers.rate_limit caddy.storage.redis; do
+  grep -Fx "$module" "$check_dir/modules.txt"
+done
+
+cat > "$check_dir/Caddyfile" <<'EOF'
+{
+  admin off
+  auto_https off
+  cache {
+    allowed_http_verbs GET HEAD
+    mode strict
+    ttl 1h
+    stale 0s
+    default_cache_control no-store
+    max_cacheable_body_bytes 2097152
+    key {
+      hide
+    }
+    simplefs {
+      configuration {
+        path /tmp/caddy-cache-smoke
+        size 100
+        directory_size 16777216
+      }
+    }
+    storers simplefs
+  }
+}
+http://127.0.0.1:8080 {
+  bind 127.0.0.1
+  @cacheable path /cached
+  route {
+    respond /health "OK"
+    rate_limit {
+      zone smoke_per_ip {
+        match {
+          path /limited
+        }
+        key {remote_host}
+        events 2
+        window 1m
+      }
+    }
+    cache @cacheable
+    header /cached Cache-Control "public, max-age=60"
+    respond "OK"
+  }
+}
+EOF
+
+cat > "$check_dir/Caddyfile.redis" <<'EOF'
+{
+  admin off
+  auto_https off
+  storage redis {
+    address 127.0.0.1:6379
+    db 0
+    key_prefix caddy
+    skip_connection_check true
+  }
+}
+http://127.0.0.1:8081 {
+  bind 127.0.0.1
+  respond /health "OK"
+}
+EOF
+
+# 不发布宿主机端口，通过容器内的 loopback 验证真实限流行为。
+container_id=$(docker create --network none \
+  "$image" caddy run --config /etc/caddy/Caddyfile --adapter caddyfile)
+docker cp "$check_dir/Caddyfile" "$container_id:/etc/caddy/Caddyfile"
+docker cp "$check_dir/Caddyfile.redis" "$container_id:/tmp/Caddyfile.redis"
+docker start "$container_id" >/dev/null
+ready=false
+for _attempt in {1..30}; do
+  if docker exec "$container_id" wget -q -O /dev/null http://127.0.0.1:8080/health; then
+    ready=true
+    break
+  fi
+  sleep 1
+done
+if [ "$ready" != true ]; then
+  docker logs "$container_id"
+  exit 1
+fi
+docker exec "$container_id" netstat -lnt | grep -F '127.0.0.1:8080'
+
+docker exec "$container_id" caddy redis --help >/dev/null
+docker exec "$container_id" caddy validate --config /tmp/Caddyfile.redis --adapter caddyfile
+
+first_cached=$(docker exec "$container_id" wget -S -O /dev/null http://127.0.0.1:8080/cached 2>&1)
+printf '%s\n' "$first_cached" | grep -iE 'Cache-Status:.*stored'
+second_cached=$(docker exec "$container_id" wget -S -O /dev/null http://127.0.0.1:8080/cached 2>&1)
+printf '%s\n' "$second_cached" | grep -iE 'Cache-Status:.*hit'
+
+for _attempt in 1 2; do
+  docker exec "$container_id" wget -q -O /dev/null http://127.0.0.1:8080/limited
+done
+# BusyBox wget 在 429 时不输出完整响应头，使用原始 HTTP 检查 Retry-After。
+response=$(docker exec "$container_id" sh -c \
+  'printf "GET /limited HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n" | nc -w 5 127.0.0.1 8080')
+printf '%s\n' "$response" | grep -E 'HTTP/[0-9.]+ 429'
+printf '%s\n' "$response" | grep -iE '^[[:space:]]*Retry-After: [0-9]+'
+printf 'Version, required modules, Redis storage config, SimpleFS caching, and per-IP rate limiting verified.\n'
