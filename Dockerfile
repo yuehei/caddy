@@ -4,6 +4,7 @@ FROM caddy:${CADDY_VERSION}-builder AS builder
 ARG CADDY_VERSION
 ARG TENCENTCLOUD_REF=v0.4.3
 ARG CLOUDFLARE_REF=v0.2.4
+ARG CLOUDFLARE_IP_REF=v0.0.0-20231130002422-f53b62aa13cb
 ARG L4_REF=v0.1.3
 ARG CACHE_HANDLER_REF=v0.17.0
 ARG SIMPLEFS_REF=v0.0.23
@@ -19,6 +20,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     xcaddy build "v${CADDY_VERSION#v}" \
       --with github.com/caddy-dns/tencentcloud@${TENCENTCLOUD_REF} \
       --with github.com/caddy-dns/cloudflare@${CLOUDFLARE_REF} \
+      --with github.com/WeidiDeng/caddy-cloudflare-ip@${CLOUDFLARE_IP_REF} \
       --with github.com/mholt/caddy-l4@${L4_REF} \
       --with github.com/caddyserver/cache-handler@${CACHE_HANDLER_REF} \
       --with github.com/darkweak/storages/simplefs/caddy@${SIMPLEFS_REF} \
@@ -29,6 +31,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM caddy:${CADDY_VERSION}
 ARG CADDY_VERSION
 LABEL org.opencontainers.image.source="https://github.com/yuehei/caddy" \
-      org.opencontainers.image.description="Caddy with Tencent Cloud DNS, Cloudflare DNS, Layer 4, cache-handler, simplefs, rate limiting and Redis storage modules" \
+      org.opencontainers.image.description="Caddy with Tencent Cloud DNS, Cloudflare DNS, Cloudflare trusted proxy IPs, Layer 4, cache-handler, simplefs, rate limiting and Redis storage modules" \
       org.opencontainers.image.version="${CADDY_VERSION}"
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy

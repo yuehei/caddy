@@ -1,11 +1,12 @@
 # Caddy 插件
 
-Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Layer 4、HTTP 缓存（含 SimpleFS 存储）、请求限流与 Redis 存储插件。版本于 2026-12-01 核对；所有组件均固定正式版本号，构建不使用浮动版本。
+Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare 可信代理 IP、Layer 4、HTTP 缓存（含 SimpleFS 存储）、请求限流与 Redis 存储插件。所有组件均固定版本，未发布版本标签的插件固定到具体提交。
 
 | 插件 | 模块 | 固定版本 |
 | --- | --- | --- |
 | [Tencent Cloud DNS](https://github.com/caddy-dns/tencentcloud) | `dns.providers.tencentcloud` | `v0.4.3` |
 | [Cloudflare DNS](https://github.com/caddy-dns/cloudflare) | `dns.providers.cloudflare` | `v0.2.4` |
+| [Cloudflare 可信代理 IP](https://github.com/WeidiDeng/caddy-cloudflare-ip) | `http.ip_sources.cloudflare` | `v0.0.0-20231130002422-f53b62aa13cb` |
 | [Caddy Layer 4](https://github.com/mholt/caddy-l4) | `layer4`、`layer4.handlers.tls`、`layer4.handlers.proxy` 等 | `v0.1.3` |
 | [Cache Handler](https://github.com/caddyserver/cache-handler) | `http.handlers.cache` 等 | `v0.17.0` |
 | [SimpleFS Cache Storage](https://github.com/darkweak/storages) | `storages.cache.simplefs` | `v0.0.23` |
@@ -31,11 +32,29 @@ docker run --rm ghcr.io/yuehei/caddy:2.11.9 caddy version
 docker run --rm ghcr.io/yuehei/caddy:2.11.9 caddy list-modules
 ```
 
-仓库内的验证脚本会检查 Caddy 版本、必需插件、Redis 存储配置解析、SimpleFS 缓存写入和命中，并验证同一 IP 前两次请求成功、第三次返回 `429` 和 `Retry-After`。验证容器不发布宿主机端口，CI 在两个架构发布前都会执行：
+仓库内的验证脚本会检查 Caddy 版本、必需插件、Cloudflare 可信代理与 Redis 存储配置解析、SimpleFS 缓存写入和命中，并验证同一 IP 前两次请求成功、第三次返回 `429` 和 `Retry-After`。验证容器不发布宿主机端口，CI 在两个架构发布前都会执行。
 
 ```bash
 bash checks/verify-image.sh ghcr.io/yuehei/caddy:2.11.9
 ```
+
+## Cloudflare 可信代理 IP
+
+当 Cloudflare 代理直接连接 Caddy 时，在 `Caddyfile` 的全局选项中启用插件。Caddy 需要能访问 `https://www.cloudflare.com`。此配置每小时获取 Cloudflare 的 IPv4 和 IPv6 网段，单次请求超时为 15 秒，无需 API Token。
+
+```caddyfile
+{
+    servers {
+        trusted_proxies cloudflare {
+            interval 1h
+            timeout 15s
+        }
+        trusted_proxies_strict
+    }
+}
+```
+
+Caddy 会对来自这些网段的连接从右向左解析 `X-Forwarded-For`。访问日志和使用 `{client_ip}` 的限流规则可读取解析出的客户端 IP。
 
 ## 单 IP 请求限流
 

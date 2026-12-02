@@ -22,8 +22,28 @@ expected=$(sed -n 's/^ARG CADDY_VERSION=//p' "$repo_dir/Dockerfile")
 version=$(docker run --rm --network none "$image" caddy version)
 test "${version%% *}" = "v${expected}"
 docker run --rm --network none "$image" caddy list-modules > "$check_dir/modules.txt"
-for module in dns.providers.tencentcloud dns.providers.cloudflare layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs http.handlers.rate_limit caddy.storage.redis; do
+for module in dns.providers.tencentcloud dns.providers.cloudflare http.ip_sources.cloudflare layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs http.handlers.rate_limit caddy.storage.redis; do
   grep -Fx "$module" "$check_dir/modules.txt"
+done
+
+cloudflare_config=$(docker run --rm -i --network none "$image" caddy adapt --config - --adapter caddyfile <<'EOF'
+{
+	servers {
+		trusted_proxies cloudflare {
+			interval 1h
+			timeout 15s
+		}
+		trusted_proxies_strict
+	}
+}
+http://127.0.0.1:8080 {
+	respond "OK"
+}
+EOF
+)
+# Caddy 将时长序列化为纳秒。
+for setting in '"source":"cloudflare"' '"interval":3600000000000' '"timeout":15000000000' '"trusted_proxies_strict":1'; do
+  grep -Fo "$setting" <<< "$cloudflare_config"
 done
 
 cat > "$check_dir/Caddyfile" <<'EOF'
@@ -125,4 +145,4 @@ response=$(docker exec "$container_id" sh -c \
   'printf "GET /limited HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n" | nc -w 5 127.0.0.1 8080')
 printf '%s\n' "$response" | grep -E 'HTTP/[0-9.]+ 429'
 printf '%s\n' "$response" | grep -iE '^[[:space:]]*Retry-After: [0-9]+'
-printf 'Version, required modules, Redis storage config, SimpleFS caching, and per-IP rate limiting verified.\n'
+printf 'Version, required modules, Cloudflare trusted proxy config, Redis storage config, SimpleFS caching, and per-IP rate limiting verified.\n'
