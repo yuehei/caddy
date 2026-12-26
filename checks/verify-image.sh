@@ -22,8 +22,31 @@ expected=$(sed -n 's/^ARG CADDY_VERSION=//p' "$repo_dir/Dockerfile")
 version=$(docker run --rm --network none "$image" caddy version)
 test "${version%% *}" = "v${expected}"
 docker run --rm --network none "$image" caddy list-modules > "$check_dir/modules.txt"
-for module in dns.providers.tencentcloud dns.providers.cloudflare http.ip_sources.cloudflare layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs http.handlers.rate_limit caddy.storage.redis; do
+for module in dns.providers.tencentcloud dns.providers.cloudflare http.ip_sources.cloudflare layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs http.handlers.rate_limit caddy.storage.redis crowdsec http.handlers.crowdsec http.handlers.appsec; do
   grep -Fx "$module" "$check_dir/modules.txt"
+done
+
+# 只解析示例配置，无需 LAPI 或真实密钥。
+crowdsec_config=$(docker run --rm -i --network none "$image" caddy adapt --config - --adapter caddyfile <<'EOF'
+{
+	crowdsec {
+		api_url http://127.0.0.1:18080
+		api_key {env.CROWDSEC_API_KEY}
+		ticker_interval 15s
+		appsec_url http://127.0.0.1:7422
+	}
+}
+http://127.0.0.1:8080 {
+	route {
+		crowdsec
+		appsec
+		respond "OK"
+	}
+}
+EOF
+)
+for setting in '"handler":"crowdsec"' '"handler":"appsec"' '"api_key":"{env.CROWDSEC_API_KEY}"'; do
+  grep -Fo "$setting" <<< "$crowdsec_config"
 done
 
 cloudflare_config=$(docker run --rm -i --network none "$image" caddy adapt --config - --adapter caddyfile <<'EOF'

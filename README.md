@@ -1,6 +1,6 @@
 # Caddy 插件
 
-Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare 可信代理 IP、Layer 4、HTTP 缓存（含 SimpleFS 存储）、请求限流与 Redis 存储插件。所有组件均固定版本，未发布版本标签的插件固定到具体提交。
+Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare 可信代理 IP、Layer 4、HTTP 缓存（含 SimpleFS 存储）、请求限流、CrowdSec HTTP 与 AppSec、Redis 存储插件。所有组件均固定版本，未发布版本标签的插件固定到具体提交。
 
 | 插件 | 模块 | 固定版本 |
 | --- | --- | --- |
@@ -11,9 +11,10 @@ Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare �
 | [Cache Handler](https://github.com/caddyserver/cache-handler) | `http.handlers.cache` 等 | `v0.17.0` |
 | [SimpleFS Cache Storage](https://github.com/darkweak/storages) | `storages.cache.simplefs` | `v0.0.23` |
 | [Caddy Rate Limit](https://github.com/mholt/caddy-ratelimit) | `http.handlers.rate_limit` | `v0.1.0` |
+| [CrowdSec Bouncer](https://github.com/hslatman/caddy-crowdsec-bouncer) | `crowdsec`、`http.handlers.crowdsec`、`http.handlers.appsec` | `v0.15.2` |
 | [Caddy Redis Storage](https://github.com/pberkel/caddy-storage-redis) | `caddy.storage.redis` | `v1.9.0` |
 
-缓存插件间接依赖的 `lz4 v4.1.29` 已被上游撤回，原因是特定读取路径可能丢失数据；构建通过 `--replace` 固定使用修复版本 `v4.1.34`。
+缓存插件间接依赖的 `lz4 v4.1.29` 已被上游撤回，原因是特定读取路径可能丢失数据；构建通过 `--replace` 固定使用修复版本 `v4.2.0`。
 
 ## 拉取镜像
 
@@ -32,7 +33,7 @@ docker run --rm ghcr.io/yuehei/caddy:2.11.9 caddy version
 docker run --rm ghcr.io/yuehei/caddy:2.11.9 caddy list-modules
 ```
 
-仓库内的验证脚本会检查 Caddy 版本、必需插件、Cloudflare 可信代理与 Redis 存储配置解析、SimpleFS 缓存写入和命中，并验证同一 IP 前两次请求成功、第三次返回 `429` 和 `Retry-After`。验证容器不发布宿主机端口，CI 在两个架构发布前都会执行。
+仓库内的验证脚本会检查 Caddy 版本、必需插件、CrowdSec、Cloudflare 可信代理与 Redis 存储配置解析、SimpleFS 缓存写入和命中，并验证同一 IP 前两次请求成功、第三次返回 `429` 和 `Retry-After`。验证容器不发布宿主机端口，CI 在两个架构发布前都会执行。
 
 ```bash
 bash checks/verify-image.sh ghcr.io/yuehei/caddy:2.11.9
@@ -55,6 +56,28 @@ bash checks/verify-image.sh ghcr.io/yuehei/caddy:2.11.9
 ```
 
 Caddy 会对来自这些网段的连接从右向左解析 `X-Forwarded-For`。访问日志和使用 `{client_ip}` 的限流规则可读取解析出的客户端 IP。
+
+## CrowdSec
+
+全局 `crowdsec` 负责同步 LAPI 的决策，站点内的 `crowdsec` 执行 IP 检查。以下示例只保护一个站点，假设 LAPI 在同一网络命名空间的回环地址。每个实例通过环境变量注入独立的 Bouncer 密钥。
+
+```caddyfile
+{
+    crowdsec {
+        api_url http://127.0.0.1:18080
+        api_key {env.CROWDSEC_API_KEY}
+        ticker_interval 15s
+    }
+}
+example.com {
+    route {
+        crowdsec
+        reverse_proxy 127.0.0.1:3000
+    }
+}
+```
+
+启用实时 WAF 前先部署 AppSec 服务，再配置全局 `appsec_url` 并在需要检查的路由中将 `appsec` 放到 `crowdsec` 之后。按业务限制送检的请求体大小并验证超时策略。仅编译插件不会开启拦截。
 
 ## 单 IP 请求限流
 
