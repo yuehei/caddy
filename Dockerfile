@@ -11,6 +11,7 @@ ARG SIMPLEFS_REF=v0.0.23
 ARG RATELIMIT_REF=v0.1.0
 ARG REDIS_STORAGE_REF=v1.9.0
 ARG CROWDSEC_REF=v0.15.2
+ARG GEOIP_REF=v1.2.0
 # 缓存插件间接依赖的旧版 lz4 已被上游撤回，固定到修复版本。
 ARG LZ4_REF=v4.2.0
 # 使用官方 Go 代理；本地构建可通过 build-arg 覆盖。
@@ -29,11 +30,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       --with github.com/pberkel/caddy-storage-redis@${REDIS_STORAGE_REF} \
       --with github.com/hslatman/caddy-crowdsec-bouncer/http@${CROWDSEC_REF} \
       --with github.com/hslatman/caddy-crowdsec-bouncer/appsec@${CROWDSEC_REF} \
+      --with github.com/davidscarth/caddy-geoip@${GEOIP_REF} \
       --replace github.com/pierrec/lz4/v4=github.com/pierrec/lz4/v4@${LZ4_REF}
 
 FROM caddy:${CADDY_VERSION}
 ARG CADDY_VERSION
 LABEL org.opencontainers.image.source="https://github.com/yuehei/caddy" \
-      org.opencontainers.image.description="Caddy with Tencent Cloud DNS, Cloudflare DNS, Cloudflare trusted proxy IPs, Layer 4, cache-handler, simplefs, rate limiting, CrowdSec HTTP and AppSec, and Redis storage modules" \
+      org.opencontainers.image.description="Caddy with Tencent Cloud DNS, Cloudflare DNS, Cloudflare trusted proxy IPs, Layer 4, cache-handler, simplefs, rate limiting, CrowdSec HTTP and AppSec, GeoIP, and Redis storage modules" \
       org.opencontainers.image.version="${CADDY_VERSION}"
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy

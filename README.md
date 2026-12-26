@@ -1,6 +1,6 @@
 # Caddy 插件
 
-Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare 可信代理 IP、Layer 4、HTTP 缓存（含 SimpleFS 存储）、请求限流、CrowdSec HTTP 与 AppSec、Redis 存储插件。所有组件均固定版本，未发布版本标签的插件固定到具体提交。
+Caddy 基线为 **2.11.9**。以下插件均固定版本，未发布版本标签的插件固定到具体提交。
 
 | 插件 | 模块 | 固定版本 |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare �
 | [SimpleFS Cache Storage](https://github.com/darkweak/storages) | `storages.cache.simplefs` | `v0.0.23` |
 | [Caddy Rate Limit](https://github.com/mholt/caddy-ratelimit) | `http.handlers.rate_limit` | `v0.1.0` |
 | [CrowdSec Bouncer](https://github.com/hslatman/caddy-crowdsec-bouncer) | `crowdsec`、`http.handlers.crowdsec`、`http.handlers.appsec` | `v0.15.2` |
+| [GeoIP](https://github.com/davidscarth/caddy-geoip) | `http.matchers.geoip_country`、`http.matchers.geoip_subdivision`、`http.matchers.geoip_asn`、`http.matchers.geoip_anonymous` | `v1.2.0` |
 | [Caddy Redis Storage](https://github.com/pberkel/caddy-storage-redis) | `caddy.storage.redis` | `v1.9.0` |
 
 缓存插件间接依赖的 `lz4 v4.1.29` 已被上游撤回，原因是特定读取路径可能丢失数据；构建通过 `--replace` 固定使用修复版本 `v4.2.0`。
@@ -24,7 +25,7 @@ Caddy 基线为 **2.11.9**，内置腾讯云 DNS、Cloudflare DNS、Cloudflare �
 docker pull ghcr.io/yuehei/caddy:2.11.9
 ```
 
-也可使用 `ghcr.io/yuehei/caddy:latest`。建议部署时固定版本；更新版本前先检查变更。
+同一 Caddy 版本可能包含不同插件构建。部署时建议使用镜像摘要或 `sha-<完整提交号>` 标签。
 
 ## 验证版本与插件
 
@@ -33,7 +34,7 @@ docker run --rm ghcr.io/yuehei/caddy:2.11.9 caddy version
 docker run --rm ghcr.io/yuehei/caddy:2.11.9 caddy list-modules
 ```
 
-仓库内的验证脚本会检查 Caddy 版本、必需插件、CrowdSec、Cloudflare 可信代理与 Redis 存储配置解析、SimpleFS 缓存写入和命中，并验证同一 IP 前两次请求成功、第三次返回 `429` 和 `Retry-After`。验证容器不发布宿主机端口，CI 在两个架构发布前都会执行。
+验证脚本检查版本和模块、GeoIP 规则解析及缺失数据库时的启动保护、CrowdSec、Cloudflare 和 Redis 配置、SimpleFS 缓存命中及限流响应。验证容器不发布宿主机端口，CI 在两个架构发布前都会执行。
 
 ```bash
 bash checks/verify-image.sh ghcr.io/yuehei/caddy:2.11.9
@@ -56,6 +57,27 @@ bash checks/verify-image.sh ghcr.io/yuehei/caddy:2.11.9
 ```
 
 Caddy 会对来自这些网段的连接从右向左解析 `X-Forwarded-For`。访问日志和使用 `{client_ip}` 的限流规则可读取解析出的客户端 IP。
+
+## GeoIP 国家匹配
+
+镜像只包含插件。将本地数据库目录以只读方式挂载到 `/etc/geoip`，使用含 IPv4、IPv6 及 `country.iso_code` 字段的 Country MMDB。只在有需要的站点启用匹配器。
+
+```caddyfile
+example.com {
+    @allowed geoip_country {
+        db /etc/geoip/client-country.mmdb
+        country CN
+    }
+    handle @allowed {
+        reverse_proxy app:8080
+    }
+    handle {
+        respond 403
+    }
+}
+```
+
+示例仅放行数据库标记为 `CN` 的客户端，未命中及未知地址返回 403。匹配使用 Caddy 解析的 `client_ip`，有前置代理时仅信任实际代理地址。数据库更新时先校验新文件，再原子替换并用 `caddy reload --force` 重新加载。不要原地改写正在使用的 MMDB。
 
 ## CrowdSec
 

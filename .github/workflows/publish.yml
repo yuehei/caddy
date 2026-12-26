@@ -45,7 +45,7 @@ jobs:
           tags: ghcr.io/yuehei/caddy:sha-${{ github.sha }}-${{ matrix.arch }}
           cache-from: type=gha,scope=caddy-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=caddy-${{ matrix.arch }}
-      - name: Verify version, modules, cache, rate limiting and Redis storage
+      - name: Verify modules, GeoIP, CrowdSec, cache, rate limiting and Redis
         env:
           IMAGE: ghcr.io/yuehei/caddy:sha-${{ github.sha }}-${{ matrix.arch }}
         run: bash checks/verify-image.sh "$IMAGE"

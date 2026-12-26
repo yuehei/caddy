@@ -3,5 +3,6 @@
 !.env.example
 *.key
 *.pem
+*.mmdb
 /data/
 /config/

@@ -22,9 +22,37 @@ expected=$(sed -n 's/^ARG CADDY_VERSION=//p' "$repo_dir/Dockerfile")
 version=$(docker run --rm --network none "$image" caddy version)
 test "${version%% *}" = "v${expected}"
 docker run --rm --network none "$image" caddy list-modules > "$check_dir/modules.txt"
-for module in dns.providers.tencentcloud dns.providers.cloudflare http.ip_sources.cloudflare layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs http.handlers.rate_limit caddy.storage.redis crowdsec http.handlers.crowdsec http.handlers.appsec; do
+for module in dns.providers.tencentcloud dns.providers.cloudflare http.ip_sources.cloudflare \
+  layer4 layer4.handlers.tls layer4.handlers.proxy http.handlers.cache storages.cache.simplefs \
+  http.handlers.rate_limit caddy.storage.redis crowdsec http.handlers.crowdsec http.handlers.appsec \
+  http.matchers.geoip_country; do
   grep -Fx "$module" "$check_dir/modules.txt"
 done
+
+# 验证只允许指定国家的规则。镜像不内置数据库，缺少挂载时必须拒绝加载。
+geoip_config=$(docker run --rm -i --network none "$image" caddy adapt --config - --adapter caddyfile <<'EOF'
+http://127.0.0.1:8080 {
+	@allowed geoip_country {
+		db /etc/geoip/client-country.mmdb
+		country CN
+	}
+	handle @allowed {
+		respond "OK"
+	}
+	handle {
+		respond 403
+	}
+}
+EOF
+)
+for setting in '"geoip_country":' '"db":"/etc/geoip/client-country.mmdb"' '"countries":["CN"]' '"status_code":403'; do
+  grep -Fo "$setting" <<< "$geoip_config"
+done
+if result=$(docker run --rm -i --network none "$image" caddy validate --config - <<< "$geoip_config" 2>&1); then
+  echo "GeoIP accepted a missing database" >&2
+  exit 1
+fi
+grep -F 'client-country.mmdb' <<< "$result" | grep -F 'no such file or directory'
 
 # 只解析示例配置，无需 LAPI 或真实密钥。
 crowdsec_config=$(docker run --rm -i --network none "$image" caddy adapt --config - --adapter caddyfile <<'EOF'
@@ -168,4 +196,4 @@ response=$(docker exec "$container_id" sh -c \
   'printf "GET /limited HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nConnection: close\r\n\r\n" | nc -w 5 127.0.0.1 8080')
 printf '%s\n' "$response" | grep -E 'HTTP/[0-9.]+ 429'
 printf '%s\n' "$response" | grep -iE '^[[:space:]]*Retry-After: [0-9]+'
-printf 'Version, required modules, Cloudflare trusted proxy config, Redis storage config, SimpleFS caching, and per-IP rate limiting verified.\n'
+printf 'Version, modules, GeoIP, CrowdSec, Cloudflare, Redis, SimpleFS caching and per-IP rate limiting verified.\n'
